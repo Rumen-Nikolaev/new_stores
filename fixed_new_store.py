@@ -13,6 +13,8 @@ import tempfile
 # STEP 1: MAIN FOLDERS
 # ==========================================
 
+print("STORE CONVERTER - UPDATED VERSION")
+
 downloads_folder = Path(
     r"C:\Users\niru4002\Downloads"
 )
@@ -21,15 +23,19 @@ base_folder = Path(
     r"C:\Users\niru4002\Documents\Turkey\New Stores\December - 2026"
 )
 
-output_name = "792_STORE ADDRESS_FS.csv"
-
 today = datetime.now().date()
 
-today_folder_name = today.strftime("%m-%d-%Y")
-
-output_folder = base_folder / today_folder_name
+output_folder = base_folder / today.strftime("%m-%d-%Y")
 
 history_file = base_folder / "processed_store_files.json"
+
+output_name = "792_STORE ADDRESS_FS"
+
+if not downloads_folder.is_dir():
+    raise SystemExit("ERROR: Downloads folder not found.")
+
+if not base_folder.is_dir():
+    raise SystemExit("ERROR: Base folder not found.")
 
 
 # ==========================================
@@ -53,33 +59,28 @@ for file in downloads_folder.iterdir():
     match = excel_pattern.fullmatch(file.name)
 
     if match:
-
         excel_files.append(
             (int(match.group(1)), file)
         )
-
-if not excel_files:
-
-    raise SystemExit(
-        "ERROR: No New Store Excel files found."
-    )
-
-# Sort from latest version to oldest
 
 excel_files.sort(
     key=lambda item: item[0],
     reverse=True
 )
 
+if not excel_files:
+    raise SystemExit(
+        "ERROR: No New Store Excel files found."
+    )
+
 
 # ==========================================
-# STEP 3: READ PROCESSING HISTORY
+# STEP 3: PROCESSING HISTORY
 # ==========================================
 
 if history_file.exists():
 
-    with open(
-        history_file,
+    with history_file.open(
         "r",
         encoding="utf-8"
     ) as f:
@@ -95,7 +96,7 @@ def file_hash(file_path):
 
     sha = hashlib.sha256()
 
-    with open(file_path, "rb") as f:
+    with file_path.open("rb") as f:
 
         for chunk in iter(
             lambda: f.read(1024 * 1024),
@@ -118,21 +119,18 @@ for number, file in excel_files:
 
         source_file = file
         source_hash = current_hash
-
         break
 
 if source_file is None:
 
-    raise SystemExit(
-        "No new Excel files to process. "
-        "All files have already been processed."
-    )
+    print("No new Excel files to process.")
+    raise SystemExit(0)
 
 print("Selected Excel:", source_file.name)
 
 
 # ==========================================
-# STEP 4: FIND PREVIOUS STORE ADDRESS CSV
+# STEP 4: FIND PREVIOUS CSV FILES
 # ==========================================
 
 print("\nSearching previous CSV files...")
@@ -157,11 +155,9 @@ for folder in base_folder.iterdir():
         ).date()
 
     except ValueError:
-
         continue
 
     if folder_date > today:
-
         continue
 
     for file in folder.iterdir():
@@ -171,25 +167,25 @@ for folder in base_folder.iterdir():
 
         match = csv_pattern.fullmatch(file.name)
 
-        if match:
+        if not match:
+            continue
 
-            if match.group(2) is None:
+        if match.group(2) is None:
 
-                version = 1
+            version = 1
 
-            elif match.group(1).lower() == "v":
+        elif match.group(1).lower() == "v":
 
-                version = int(match.group(2))
+            version = int(match.group(2))
 
-            else:
+        else:
 
-                # Support old versions such as _1.csv
+            # Support old versions such as _1.csv
+            version = int(match.group(2)) + 1
 
-                version = int(match.group(2)) + 1
-
-            checkpoint_files.append(
-                (folder_date, version, file)
-            )
+        checkpoint_files.append(
+            (folder_date, version, file)
+        )
 
 checkpoint_files.sort(
     key=lambda item: (item[0], item[1])
@@ -201,38 +197,14 @@ if not checkpoint_files:
         "ERROR: No previous STORE ADDRESS CSV files found."
     )
 
-checkpoint_file = checkpoint_files[-1][2]
-
 print(
     "Latest checkpoint CSV:",
-    checkpoint_file
+    checkpoint_files[-1][2]
 )
 
 
 # ==========================================
-# STEP 5: READ SOURCE EXCEL
-# ==========================================
-
-print("\nReading source Excel...")
-
-df = pd.read_excel(
-    source_file,
-    dtype=str,
-    engine="openpyxl",
-    keep_default_na=False
-)
-
-df.columns = df.columns.str.strip()
-
-if df.columns.duplicated().any():
-
-    raise SystemExit(
-        "ERROR: Duplicate source headers found."
-    )
-
-
-# ==========================================
-# STEP 6: COLUMN MAPPING
+# STEP 5: COLUMN MAPPING
 # ==========================================
 
 mapping = {
@@ -292,14 +264,35 @@ destination_columns = [
 ]
 
 
-required_columns = list(mapping.keys()) + ["SMS_ID"]
+# ==========================================
+# STEP 6: READ SOURCE EXCEL
+# ==========================================
+
+print("\nReading source Excel...")
+
+df = pd.read_excel(
+    source_file,
+    dtype=str,
+    engine="openpyxl",
+    keep_default_na=False
+)
+
+df.columns = df.columns.str.strip()
+
+if df.columns.duplicated().any():
+
+    raise SystemExit(
+        "ERROR: Duplicate source headers found."
+    )
+
+# SMS_ID is not required in the Excel file.
+
+required_columns = list(mapping.keys())
 
 missing_columns = [
 
     column
-
     for column in required_columns
-
     if column not in df.columns
 
 ]
@@ -315,8 +308,6 @@ if missing_columns:
 # ==========================================
 # STEP 7: COUNT STORES AUTOMATICALLY
 # ==========================================
-
-# Remove completely empty store rows
 
 df = df.loc[
     df["STORE_NAME"].str.strip().ne("") |
@@ -335,7 +326,7 @@ print("Total source stores:", total_stores)
 
 
 # ==========================================
-# STEP 8: CREATE DESTINATION DATA
+# STEP 8: TRANSFER STORE INFORMATION
 # ==========================================
 
 result = pd.DataFrame(
@@ -393,12 +384,9 @@ number_width = 4
 
 used_ids = set()
 
-# Read all existing CSV files,
-# including today's original CSV, v2, v3, etc.
-
 for folder_date, version, csv_file in checkpoint_files:
 
-    print("Checking:", csv_file.name)
+    print("Checking:", csv_file)
 
     previous_df = pd.read_csv(
         csv_file,
@@ -418,13 +406,13 @@ for folder_date, version, csv_file in checkpoint_files:
             f"ERROR: SMS_ID missing in {csv_file}"
         )
 
-    for sms_id in previous_df["SMS_ID"]:
+    for value in previous_df["SMS_ID"]:
 
-        sms_id = str(sms_id).strip()
+        sms_id = str(value).strip().upper()
 
         if sms_id:
 
-            used_ids.add(sms_id.upper())
+            used_ids.add(sms_id)
 
         match = id_pattern.fullmatch(sms_id)
 
@@ -443,14 +431,18 @@ for folder_date, version, csv_file in checkpoint_files:
 
                 number_width = len(number_text)
 
+            elif number == highest_number:
+
+                number_width = max(
+                    number_width,
+                    len(number_text)
+                )
 
 if highest_number is None:
 
     raise SystemExit(
-        "ERROR: No valid 28W0MT SMS_ID "
-        "found in previous CSV files."
+        "ERROR: No valid 28W0MT SMS_ID found."
     )
-
 
 previous_highest_id = (
     "28W0MT"
@@ -464,56 +456,22 @@ print(
 
 
 # ==========================================
-# STEP 11: GENERATE NEW SMS_ID VALUES
+# STEP 11: GENERATE NEW UNIQUE SMS_IDS
 # ==========================================
 
-print("\nGenerating SMS_ID values...")
+print("\nGenerating new SMS_ID values...")
 
-result["SMS_ID"] = (
-    df["SMS_ID"].astype(str).str.strip()
-)
+# Ignore ALL SMS_ID values from the source Excel.
+# Generate a fresh SMS_ID for every store.
+# This removes the duplicate source SMS_ID error.
 
-# Keep existing SMS_ID values.
-# Generate new ones only for blank rows.
-
-blank_mask = result["SMS_ID"].eq("")
-
-new_id_count = 0
-
-first_generated_id = None
-
-last_generated_id = None
-
-
-existing_source_ids = [
-
-    sms_id.upper()
-
-    for sms_id in result["SMS_ID"]
-
-    if sms_id
-
-]
-
-
-# Prevent duplicate SMS_ID values
-# inside the source Excel file
-
-if len(existing_source_ids) != len(
-    set(existing_source_ids)
-):
-
-    raise SystemExit(
-        "ERROR: Duplicate SMS_ID values in source Excel."
-    )
-
-
-used_ids.update(existing_source_ids)
+result["SMS_ID"] = ""
 
 next_number = highest_number + 1
 
+new_id_count = 0
 
-for index in result.index[blank_mask]:
+for index in result.index:
 
     while True:
 
@@ -524,70 +482,37 @@ for index in result.index[blank_mask]:
 
         next_number += 1
 
-        if new_sms_id.upper() not in used_ids:
+        if new_sms_id not in used_ids:
 
             break
 
     result.at[index, "SMS_ID"] = new_sms_id
 
-    used_ids.add(new_sms_id.upper())
+    used_ids.add(new_sms_id)
 
     new_id_count += 1
 
-    if first_generated_id is None:
+first_generated_id = result["SMS_ID"].iloc[0]
 
-        first_generated_id = new_sms_id
+last_generated_id = result["SMS_ID"].iloc[-1]
 
-    last_generated_id = new_sms_id
+print("New SMS_IDs generated:", new_id_count)
 
+print("First new SMS_ID:", first_generated_id)
 
-print("Total stores:", total_stores)
-
-print(
-    "Existing SMS_ID values:",
-    total_stores - new_id_count
-)
-
-print(
-    "New SMS_ID values generated:",
-    new_id_count
-)
-
-if new_id_count > 0:
-
-    print(
-        "First generated SMS_ID:",
-        first_generated_id
-    )
-
-    print(
-        "Last generated SMS_ID:",
-        last_generated_id
-    )
+print("Last new SMS_ID:", last_generated_id)
 
 
 # ==========================================
 # STEP 12: CREATE OR REUSE TODAY'S FOLDER
 # ==========================================
 
-if output_folder.exists():
+output_folder.mkdir(
+    parents=True,
+    exist_ok=True
+)
 
-    print(
-        "\nToday's folder already exists:",
-        output_folder
-    )
-
-else:
-
-    output_folder.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    print(
-        "\nToday's folder created:",
-        output_folder
-    )
+print("\nUsing daily folder:", output_folder)
 
 
 # ==========================================
@@ -601,48 +526,39 @@ version = 1
 for file in output_folder.iterdir():
 
     if not file.is_file():
-
         continue
 
     match = csv_pattern.fullmatch(file.name)
 
-    if match:
+    if not match:
+        continue
 
-        if match.group(2) is None:
+    if match.group(2) is None:
 
-            existing_version = 1
+        existing_version = 1
 
-        elif match.group(1).lower() == "v":
+    elif match.group(1).lower() == "v":
 
-            existing_version = int(match.group(2))
+        existing_version = int(match.group(2))
 
-        else:
+    else:
 
-            existing_version = int(match.group(2)) + 1
+        existing_version = int(match.group(2)) + 1
 
-        version = max(
-            version,
-            existing_version + 1
-        )
-
-
-# First file: original name
-# Second file: _v2
-# Third file: _v3
-# Fourth file: _v4
-# Continue automatically
-
+    version = max(
+        version,
+        existing_version + 1
+    )
 
 if version == 1:
 
-    candidate_name = output_name
+    candidate_name = f"{output_name}.csv"
 
 else:
 
     candidate_name = (
-        f"792_STORE ADDRESS_FS_v{version}.csv"
+        f"{output_name}_v{version}.csv"
     )
-
 
 candidate_path = output_folder / candidate_name
 
@@ -650,10 +566,10 @@ print("New CSV version:", candidate_name)
 
 
 # ==========================================
-# STEP 14: SAVE CSV COMMA DELIMITED
+# STEP 14: CREATE CSV COMMA DELIMITED
 # ==========================================
 
-print("\nSaving CSV comma-delimited file...")
+print("\nCreating CSV comma-delimited file...")
 
 try:
 
@@ -668,7 +584,7 @@ try:
 except FileExistsError:
 
     raise SystemExit(
-        "ERROR: Output file already exists. "
+        "ERROR: CSV already exists. "
         "No file was overwritten."
     )
 
@@ -678,7 +594,7 @@ print("File:", candidate_path)
 
 
 # ==========================================
-# STEP 15: UPDATE PROCESSING HISTORY
+# STEP 15: SAVE PROCESSING HISTORY
 # ==========================================
 
 history[source_hash] = {
@@ -694,7 +610,6 @@ history[source_hash] = {
     "new_sms_ids": new_id_count
 
 }
-
 
 temp_path = None
 
@@ -717,15 +632,10 @@ try:
         temp_path = Path(temp_file.name)
 
         json.dump(
-
             history,
-
             temp_file,
-
             indent=4,
-
             ensure_ascii=False
-
         )
 
     os.replace(
@@ -740,7 +650,9 @@ except Exception as e:
         temp_path.unlink()
 
     raise SystemExit(
-        f"ERROR: Could not update processing history: {e}"
+        f"ERROR: CSV created but history "
+        f"could not be saved: {e}. "
+        "Check the output before running again."
     )
 
 print("Processing history updated.")
@@ -764,15 +676,13 @@ print("CSV version:", version)
 
 print("Total stores:", total_stores)
 
-print("New SMS_ID values:", new_id_count)
+print("New SMS_IDs generated:", new_id_count)
 
 print("Previous highest SMS_ID:", previous_highest_id)
 
-if new_id_count > 0:
+print("First new SMS_ID:", first_generated_id)
 
-    print("First new SMS_ID:", first_generated_id)
-
-    print("Last new SMS_ID:", last_generated_id)
+print("Last new SMS_ID:", last_generated_id)
 
 print("Output folder:", output_folder)
 
